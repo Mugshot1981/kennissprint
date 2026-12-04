@@ -420,7 +420,73 @@ function getChapterMasteryBar(chapterId) {
 }
 
 function getRecommendedSessionItems(items, limit = 10) {
-  // Groepeer items per hoofdstuk
+  const newItems = [];
+  const reviewItems = [];
+
+  items.forEach((item) => {
+    // Ook een fout beantwoorde kaart op niveau 0 is al geoefend.
+    const hasProgress = Object.prototype.hasOwnProperty.call(
+      progressMap,
+      getItemCardId(item)
+    );
+
+    if (hasProgress) reviewItems.push(item);
+    else newItems.push(item);
+  });
+
+  // Reserveer 60% voor ongeoefende kaarten; vul tekorten uit de andere groep.
+  const targetNew = Math.min(
+    newItems.length,
+    Math.max(Math.ceil(limit * 0.6), limit - reviewItems.length)
+  );
+  const selectedNew = getRecommendedSessionItemsByChapter(newItems, targetNew);
+  const selectedReview = getRecommendedSessionItemsByChapter(
+    reviewItems,
+    limit - selectedNew.length
+  );
+
+  // Typevragen gebruiken alleen de herhaalplaatsen.
+  const typedCandidates = shuffleArray(
+    reviewItems.filter((item) => isTypedRecallCandidate(item))
+  );
+  const typedRatio = items.length > 0 ? typedCandidates.length / items.length : 0;
+  let typedQuota = Math.round(typedRatio * limit);
+
+  if (typedCandidates.length > 0 && typedQuota < 1) {
+    typedQuota = 1;
+  }
+
+  typedQuota = Math.min(
+    typedQuota,
+    typedCandidates.length,
+    selectedReview.length,
+    Math.max(0, limit - 1)
+  );
+
+  for (const candidate of typedCandidates) {
+    if (typedQuota <= 0) break;
+
+    const candidateId = getItemCardId(candidate);
+    const existingIndex = selectedReview.findIndex(
+      (item) => getItemCardId(item) === candidateId
+    );
+    const replaceIndex = existingIndex >= 0
+      ? existingIndex
+      : selectedReview.findIndex((item) => item.questionMode !== "typed");
+
+    if (replaceIndex >= 0) {
+      selectedReview[replaceIndex] = { ...candidate, questionMode: "typed" };
+      typedQuota--;
+    }
+  }
+
+  return shuffleArray([...selectedNew, ...selectedReview]).slice(0, limit);
+}
+
+function getRecommendedSessionItemsByChapter(items, limit) {
+  if (items.length === 0 || limit <= 0) return [];
+
+  // Behoud de verdeling over de geselecteerde hoofdstukken binnen elke groep.
   const chapterMap = new Map();
 
   items.forEach((item) => {
@@ -432,100 +498,23 @@ function getRecommendedSessionItems(items, limit = 10) {
   });
 
   const chapterIds = Array.from(chapterMap.keys());
-  const chapterCount = chapterIds.length;
-
-  // Hoeveel vragen per hoofdstuk
-  const perChapter = Math.max(1, Math.floor(limit / chapterCount));
-
+  const perChapter = Math.max(1, Math.floor(limit / chapterIds.length));
   let selected = [];
 
   chapterIds.forEach((chapterId) => {
-    const chapterItems = chapterMap.get(chapterId);
-
-    const chapterSelection = getRecommendedSessionItemsSingleChapter(
-      chapterItems,
-      perChapter
+    selected = selected.concat(
+      getRecommendedSessionItemsSingleChapter(chapterMap.get(chapterId), perChapter)
     );
-
-    selected = selected.concat(chapterSelection);
   });
 
-  // Als we nog plekken over hebben → aanvullen uit alles
   if (selected.length < limit) {
-    const remaining = items.filter(
-      (item) => !selected.includes(item)
-    );
-
-    const extra = shuffleArray(remaining).slice(0, limit - selected.length);
-    selected = selected.concat(extra);
-  }
-
-   // Dynamische typed-recall quota op basis van aandeel paarse kaarten
-  const typedCandidates = shuffleArray(
-    items.filter((item) => isTypedRecallCandidate(item))
-  );
-
-  const typedRatio = items.length > 0 ? typedCandidates.length / items.length : 0;
-  let typedQuota = Math.round(typedRatio * limit);
-
-  if (typedCandidates.length > 0 && typedQuota < 1) {
-    typedQuota = 1;
-  }
-
-  typedQuota = Math.min(typedQuota, typedCandidates.length, Math.max(0, limit - 1));
-
-  const selectedIds = new Set(selected.map((item) => getItemCardId(item)));
-
-  for (const candidate of typedCandidates) {
-    if (typedQuota <= 0) break;
-
-    const typedItem = {
-      ...candidate,
-      questionMode: "typed"
-    };
-
-    const typedCardId = getItemCardId(typedItem);
-
-    if (selectedIds.has(typedCardId)) {
-      continue;
-    }
-
-    if (selected.length < limit) {
-      selected.push(typedItem);
-      selectedIds.add(typedCardId);
-      typedQuota--;
-      continue;
-    }
-
-    const replaceIndex = selected.findIndex(
-      (item) => item.questionMode !== "typed" && getLearningBucket(item) === "new"
-    );
-
-    if (replaceIndex >= 0) {
-      selectedIds.delete(getItemCardId(selected[replaceIndex]));
-      selected[replaceIndex] = typedItem;
-      selectedIds.add(typedCardId);
-      typedQuota--;
-      continue;
-    }
-
-    const fallbackReplaceIndex = selected.findIndex(
-      (item) => item.questionMode !== "typed"
-    );
-
-    if (fallbackReplaceIndex >= 0) {
-      selectedIds.delete(getItemCardId(selected[fallbackReplaceIndex]));
-      selected[fallbackReplaceIndex] = typedItem;
-      selectedIds.add(typedCardId);
-      typedQuota--;
-    }
+    const remaining = items.filter((item) => !selected.includes(item));
+    selected = selected.concat(shuffleArray(remaining).slice(0, limit - selected.length));
   }
 
   return shuffleArray(selected).slice(0, limit);
 }
 
-
-  
 
   function getRecommendedSessionItemsSingleChapter(items, limit) {
   const newItems = [];
